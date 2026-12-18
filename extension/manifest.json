@@ -3,7 +3,7 @@
   "minimum_chrome_version": "106",
   "name": "YouTube Live Dub MVP",
   "description": "Korean video dubbing for YouTube and web videos, with local Gemma, Supertonic, GPT, and optional Gemini translation/voice.",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "permissions": [
     "activeTab",
     "scripting",

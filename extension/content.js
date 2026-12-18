@@ -6,7 +6,7 @@
 
   const PANEL_ID = "yld-panel";
   const VIDEO_HUD_ID = "yld-video-hud";
-  const BUILD_VERSION = "1.0.0";
+  const BUILD_VERSION = "1.0.1";
   const DEFAULT_BACKEND_URL = "http://127.0.0.1:18789";
   const BACKEND_STORAGE_KEY = "yld-backend-url";
   const PANEL_VISIBLE_STORAGE_KEY = "yld-panel-visible";
@@ -441,9 +441,9 @@
       const provider = els.ttsProvider.value;
       savedVoices[previousSpeechProvider] = els.voice.value;
       els.voice.innerHTML = provider === "supertonic3"
-        ? '<option value="auto">자동 · 원본 음색에 맞춤</option>' + ["M1","M2","M3","M4","M5","F1","F2","F3","F4","F5"].map(voice => `<option value="${voice}">${voice} · ${voice[0] === "M" ? "남성" : "여성"}</option>`).join("")
+        ? '<option value="auto">자동 · 원본 음색</option>' + ["M1","M2","M3","M4","M5","F1","F2","F3","F4","F5"].map(voice => `<option value="${voice}">${voice} · ${voice[0] === "M" ? "남성" : "여성"}</option>`).join("")
         : provider === 'openai-realtime'
-          ? '<option value="auto">자동 · 원본 음색에 맞춤</option>' + ['marin','cedar','coral','alloy'].map(voice => `<option value="${voice}">${voice}</option>`).join('')
+          ? '<option value="auto">자동 · 원본 음색</option>' + ['marin','cedar','coral','alloy'].map(voice => `<option value="${voice}">${voice}</option>`).join('')
           : provider === 'gemini'
             ? ['Kore','Charon','Puck','Aoede','Fenrir','Leda'].map(voice => `<option value="${voice}">${voice}</option>`).join('')
           : cloudVoices;

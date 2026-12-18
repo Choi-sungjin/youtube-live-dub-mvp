@@ -162,6 +162,7 @@
 .yld-row {
   display: grid;
   gap: 5px;
+  min-width: 0;
 }
 
 .yld-row-inline {
@@ -196,10 +197,17 @@
   font: inherit;
 }
 
+.yld-panel-select {
+  min-width: 0;
+  padding: 0 6px;
+  text-overflow: ellipsis;
+}
+
 .yld-panel-button {
   cursor: pointer;
   font-weight: 700;
   padding: 0 10px;
+  word-break: keep-all;
 }
 
 .yld-panel-button:hover:not(:disabled) {
