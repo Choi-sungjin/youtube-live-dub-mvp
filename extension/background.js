@@ -1,4 +1,4 @@
-importScripts("page-probe.js", "panel-action.js");
+importScripts("page-probe.js", "page-media-id.js", "panel-action.js");
 
 const DEFAULT_BACKEND_URL = "http://127.0.0.1:18789";
 const NATIVE_HOST_NAME = "com.youtube_live_dub.backend";
@@ -63,7 +63,7 @@ async function abortPrepare(payload, sender) {
 async function syncRuntimeMode(payload, sender) {
   if (sender?.id !== chrome.runtime.id) return { ok: false };
   const mode = String(payload?.mode || "").trim();
-  if (!["local", "gemma-gpt", "gpt-local", "gpt"].includes(mode)) return { ok: false };
+  if (!["local", "gemma-gpt", "gpt-local", "gpt", "gemini-local", "gemini"].includes(mode)) return { ok: false };
   const backendUrl = normalizeBackendUrl(payload?.backendUrl);
   if (!/^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(backendUrl)) return { ok: false };
   try {
@@ -438,11 +438,18 @@ function normalizeBackendUrl(value) {
   return DEFAULT_BACKEND_URL;
 }
 
+function isPanelPage(url) {
+  if (!url || url.username) return false;
+  if (url.protocol === "https:" && !url.port) return true;
+  if (url.protocol === "http:" && ["127.0.0.1", "localhost"].includes(url.hostname)) return true;
+  return false;
+}
+
 async function transcribeCapture(payload, sender) {
   const url = new URL(sender?.url || "about:blank");
   if (sender?.id !== chrome.runtime.id || !Number.isInteger(sender?.tab?.id) || sender.frameId !== 0 ||
-      !sender.documentId || url.protocol !== "https:" || !["www.youtube.com", "youtube.com"].includes(url.hostname) || url.port) {
-    throw new Error("현재 유튜브 탭의 더빙 패널에서 다시 시작해 주세요.");
+      !sender.documentId || !isPanelPage(url)) {
+    throw new Error("현재 탭의 더빙 패널에서 다시 시작해 주세요.");
   }
   // sender.url can retain the document's original URL after YouTube SPA
   // navigation. Read the live URL in that exact document, never a payload tab.
@@ -451,9 +458,11 @@ async function transcribeCapture(payload, sender) {
   const frame = frames?.find(item => item.documentId === sender.documentId && item.frameId === 0);
   let current;
   try { current = new URL(frame?.result); } catch {}
-  if (!current || current.protocol !== 'https:' || !['www.youtube.com','youtube.com'].includes(current.hostname) ||
-      current.port || current.pathname !== '/watch' || current.searchParams.get('v') !== payload?.videoId ||
-      !/^[A-Za-z0-9_-]{11}$/.test(payload?.videoId || '')) {
+  const youtube = current && current.protocol === 'https:' && !current.port && ['www.youtube.com','youtube.com'].includes(current.hostname) && current.pathname === '/watch';
+  const sameVideo = youtube
+    ? current.searchParams.get('v') === payload?.videoId && /^[A-Za-z0-9_-]{11}$/.test(payload?.videoId || '')
+    : Boolean(current && isPanelPage(current) && typeof yldPageMediaId === 'function' && yldPageMediaId(current.href) === payload?.videoId);
+  if (!sameVideo) {
     throw new Error("영상이 변경되어 이전 원음 요청을 취소했습니다. 현재 영상에서 Start를 눌러 주세요.");
   }
   const backendUrl = normalizeBackendUrl(payload.backendUrl);
@@ -475,7 +484,7 @@ function localSettingsBackend(value) {
 async function openApiSettings(payload, sender) {
   const url = new URL(sender?.url || "about:blank");
   if (sender?.id !== chrome.runtime.id || !Number.isInteger(sender?.tab?.id) || sender.frameId !== 0 ||
-      url.protocol !== "https:" || !["youtube.com", "www.youtube.com"].includes(url.hostname)) throw new Error("유튜브 패널에서 실행해 주세요.");
+      !isPanelPage(url)) throw new Error("더빙 패널에서 실행해 주세요.");
   const backend = localSettingsBackend(payload?.backendUrl);
   if (!chrome.action.openPopup) throw new Error("API 설정 팝업에는 Chrome 127 이상이 필요합니다.");
   await chrome.action.setPopup({ tabId: sender.tab.id, popup: `api-settings.html?backend=${encodeURIComponent(backend)}` });
@@ -493,7 +502,7 @@ async function apiSettingsRequest(payload, sender) {
   const response = await fetch(`${backendUrl}/api/settings/openai`, {
     method: 'POST', credentials: 'omit', signal: AbortSignal.timeout(180000),
     headers: { 'content-type': 'application/json', 'x-yld-settings': '1' },
-    body: JSON.stringify({ action: payload.action, ...(payload.action === 'save' ? { key: payload.key } : {}) }),
+    body: JSON.stringify({ action: payload.action, provider: payload.provider === 'gemini' ? 'gemini' : 'openai', ...(payload.action === 'save' ? { key: payload.key } : {}) }),
   });
   return readJsonResponse(response, "API settings");
 }

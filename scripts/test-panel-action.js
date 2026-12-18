@@ -4,11 +4,11 @@ import vm from 'node:vm';
 import {readFileSync} from 'node:fs';
 const code=readFileSync(new URL('../extension/panel-action.js',import.meta.url),'utf8');
 function fixture(replies=[{ok:true,payload:{version:'0.8.4'}}]){
- const calls={messages:[],scripts:[],css:0,reloads:[],created:[],badge:[],badgeBg:[],titles:[],icons:[]};let handler;
+ const calls={messages:[],scripts:[],css:0,reloads:[],created:[],badge:[],badgeBg:[],titles:[],icons:[],popups:[],opened:0};let handler;
  const c=vm.createContext({URL,chrome:{
   commands:{onCommand:{addListener:()=>{}}},
   runtime:{getManifest:()=>({version:'0.8.4'}),getURL:p=>'chrome-extension://fixture/'+p},
-  action:{onClicked:{addListener:f=>handler=f},setBadgeText:async x=>calls.badge.push(x),setBadgeBackgroundColor:async x=>calls.badgeBg.push(x),setBadgeTextColor:async()=>{},setTitle:async x=>calls.titles.push(x),setIcon:async x=>calls.icons.push(x)},
+  action:{onClicked:{addListener:f=>handler=f},setPopup:async x=>calls.popups.push(x),openPopup:async()=>{calls.opened++;},setBadgeText:async x=>calls.badge.push(x),setBadgeBackgroundColor:async x=>calls.badgeBg.push(x),setBadgeTextColor:async()=>{},setTitle:async x=>calls.titles.push(x),setIcon:async x=>calls.icons.push(x)},
   tabs:{sendMessage:async(id,message)=>{calls.messages.push(message);const r=replies[Math.min(calls.messages.length-1,replies.length-1)];if(r instanceof Error)throw r;return r;},reload:async id=>calls.reloads.push(id),create:async x=>calls.created.push(x)},
   scripting:{insertCSS:async()=>calls.css++,executeScript:async x=>calls.scripts.push(x)},
  }});vm.runInContext(code,c);return{c,calls,handler};
@@ -18,13 +18,15 @@ test('toolbar action shows and focuses the existing panel with no popup or page 
  const f=fixture();await f.c.openPanelFromAction(tab);assert.equal(f.calls.messages[0].type,'YLD_PANEL_SHOW');assert.equal(f.calls.messages.length,1);assert.equal(f.calls.scripts.length,0);assert.equal(f.calls.created.length,0);assert.equal(f.calls.reloads.length,0);
 });
 test('missing content script is injected once then shown',async()=>{
- const f=fixture([Error('Receiving end does not exist'),{ok:true,payload:{version:'0.8.4'}}]);await f.c.openPanelFromAction(tab);assert.equal(f.calls.css,1);assert.equal(f.calls.scripts[0].files[0],'content.js');assert.equal(f.calls.messages.length,2);assert.equal(f.calls.reloads.length,0);
+ const f=fixture([Error('Receiving end does not exist'),{ok:true,payload:{version:'0.8.4'}}]);await f.c.openPanelFromAction(tab);assert.equal(f.calls.css,1);assert.equal(f.calls.scripts[0].files[0],'page-media-id.js');assert.equal(f.calls.scripts[0].files[1],'content.js');assert.equal(f.calls.messages.length,2);assert.equal(f.calls.reloads.length,0);
 });
 test('stale context recovers once through the explicit action and never requests dubbing',async()=>{
  const f=fixture([Error('no receiver')]);await Promise.all([f.c.openPanelFromAction(tab),f.c.openPanelFromAction(tab)]);assert.equal(f.calls.reloads.length,1);assert.equal(f.calls.scripts.length,2);assert.equal(f.calls.scripts[1].func.name,'savePanelReloadPosition');assert.ok(f.calls.messages.every(x=>x.type==='YLD_PANEL_SHOW'));
 });
-test('non-YouTube pages keep the existing tools and their source tab',async()=>{
- const f=fixture();await f.c.openPanelFromAction({id:8,url:'https://example.com/video'});assert.match(f.calls.created[0].url,/popup.html\?sourceTab=8$/);assert.equal(f.calls.scripts.length,0);
+test('non-YouTube pages open the toolbar popup and never a new page',async()=>{
+ const f=fixture();await f.c.openPanelFromAction({id:8,url:'https://learn.chatgpt.com/ko-KR/training/walkthroughs/getting-started'});
+ assert.equal(f.calls.created.length,0);assert.equal(f.calls.scripts.length,0);assert.equal(f.calls.opened,1);
+ assert.match(f.calls.popups[0].popup,/popup\.html\?sourceTab=8$/);
 });
 test('manifest panel shortcut is separate from toolbar action and remappable',()=>{
  const m=JSON.parse(readFileSync(new URL('../extension/manifest.json',import.meta.url)));assert.equal(m.action.default_popup,undefined);assert.equal(m.commands['yld-panel'].suggested_key.default,'Alt+Shift+Y');
@@ -35,8 +37,10 @@ test('start/stop commands target only current YouTube video with a matching vers
   const f=fixture(); await f.c.runDubbingCommand(command,tab);
   assert.deepEqual(f.calls.messages.map(m=>m.type),['YLD_PANEL_STATUS',type]);
  }
- const f=fixture(); await f.c.runDubbingCommand('yld-start',{id:8,url:'https://example.com/watch'});
- await f.c.runDubbingCommand('unknown',tab);assert.equal(f.calls.messages.length,0);
+ const blocked=fixture(); await blocked.c.runDubbingCommand('yld-start',{id:8,url:'chrome://newtab/'});
+ await blocked.c.runDubbingCommand('unknown',tab);assert.equal(blocked.calls.messages.length,0);
+ const web=fixture(); await web.c.runDubbingCommand('yld-start',{id:9,url:'https://learn.chatgpt.com/ko-KR/training/walkthroughs/getting-started'});
+ assert.deepEqual(web.calls.messages.map(m=>m.type),['YLD_PANEL_STATUS','YLD_DUB_START']);
 });
 test('stale stop never reloads; failed start is never retried as a dubbing command',async()=>{
  const f=fixture([Error('no receiver')]);await f.c.runDubbingCommand('yld-stop',tab);assert.equal(f.calls.reloads.length,0);

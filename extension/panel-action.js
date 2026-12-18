@@ -9,6 +9,11 @@ const ACTION_MODE_LABELS = {
   'gemma-gpt': '로컬→GPT 음성',
   'gpt-local': 'GPT→로컬 음성',
   gpt: '모두 GPT',
+  'gemini-local': 'Gemini→로컬 음성',
+  gemini: '모두 Gemini',
+  'gemma-gemini': '로컬→Gemini 음성',
+  'gpt-gemini': 'GPT→Gemini 음성',
+  'gemini-gpt': 'Gemini→GPT 음성',
 };
 
 function describeActionState(raw = {}) {
@@ -187,14 +192,45 @@ function openPanelFromAction(tab) {
   return task;
 }
 
+function pageUrl(value) {
+  try { return new URL(value || ''); } catch { return null; }
+}
+
+function isYouTubeWatchUrl(url) {
+  return Boolean(url && url.protocol === 'https:' && !url.port && ['youtube.com', 'www.youtube.com'].includes(url.hostname) && url.pathname === '/watch');
+}
+
+function canHostPanel(url) {
+  if (!url || url.username) return false;
+  if (url.protocol === 'https:' && !url.port) return true;
+  if (url.protocol === 'http:' && ['127.0.0.1', 'localhost'].includes(url.hostname)) return true;
+  return false;
+}
+
+async function openToolbarPopup(tab) {
+  if (typeof chrome.action?.setPopup !== 'function' || typeof chrome.action?.openPopup !== 'function') {
+    throw new Error('팝업을 열려면 Chrome 127 이상이 필요합니다.');
+  }
+  const popup = `popup.html?sourceTab=${encodeURIComponent(tab.id)}`;
+  await chrome.action.setPopup({ tabId: tab.id, popup });
+  try {
+    await chrome.action.openPopup();
+  } catch (error) {
+    await chrome.action.setPopup({ tabId: tab.id, popup: '' }).catch(() => {});
+    throw error;
+  }
+}
+
 async function showPanelForTab(tab) {
-  let url;
-  try {url=new URL(tab.url);} catch {return;}
-  if (url.protocol !== 'https:' || !['youtube.com','www.youtube.com'].includes(url.hostname) || url.pathname !== '/watch') {
-    // Keep the existing MP4 / generic-page tools accessible on other pages.
-    await chrome.tabs.create({url:chrome.runtime.getURL('popup.html')+`?sourceTab=${tab.id}`});
+  const url = pageUrl(tab?.url);
+  if (!isYouTubeWatchUrl(url)) {
+    await openToolbarPopup(tab);
     return;
   }
+  await revealInPagePanel(tab);
+}
+
+async function revealInPagePanel(tab) {
   let statusPayload = null;
   const show = async () => {
     const result=await chrome.tabs.sendMessage(tab.id,{type:'YLD_PANEL_SHOW'});
@@ -204,7 +240,7 @@ async function showPanelForTab(tab) {
   try {await show();}
   catch {
     await chrome.scripting.insertCSS({target:{tabId:tab.id},files:['content.css']});
-    await chrome.scripting.executeScript({target:{tabId:tab.id},files:['content.js']});
+    await chrome.scripting.executeScript({target:{tabId:tab.id},files:['page-media-id.js','content.js']});
     try {await show();}
     catch {
       // Explicit toolbar action only. Do not resume paid dubbing just to open a panel.
@@ -220,8 +256,11 @@ function savePanelReloadPosition() {
   const video=document.querySelector('video.html5-main-video') || document.querySelector('video');
   try {
     sessionStorage.setItem('yld-connection-recovery',JSON.stringify({
-      videoId:new URL(location.href).searchParams.get('v'),time:Number(video?.currentTime)||0,savedAt:Date.now(),
-      mode:panel?.dataset.mode || 'local',voice:panel?.querySelector('[data-yld-voice]')?.value || 'auto',
+      videoId:(typeof yldPageMediaId==='function'?yldPageMediaId(location.href):new URL(location.href).searchParams.get('v')),time:Number(video?.currentTime)||0,savedAt:Date.now(),
+      mode:panel?.dataset.mode || 'local',
+      translation:panel?.querySelector('[data-yld-translation]')?.value || 'ollama',
+      speech:panel?.querySelector('[data-yld-speech]')?.value || 'supertonic3',
+      voice:panel?.querySelector('[data-yld-voice]')?.value || 'auto',
       playbackSpeed:Number(panel?.querySelector('[data-yld-speed]')?.value)||1,
       lang:panel?.querySelector('[data-yld-lang]')?.value || 'ko',volume:Number(panel?.querySelector('[data-yld-volume]')?.value ?? 75),autoStart:false,
     }));
@@ -241,7 +280,7 @@ async function runDubbingCommand(command, tab) {
   if (!Number.isInteger(tab?.id)) return;
   let url;
   try { url = new URL(tab.url); } catch { return; }
-  if (url.protocol !== 'https:' || !['youtube.com', 'www.youtube.com'].includes(url.hostname) || url.pathname !== '/watch') return;
+  if (!canHostPanel(url)) return;
   if (command === 'yld-panel') {
     const previous = panelToggleActions.get(tab.id) || Promise.resolve();
     const task = previous.catch(() => {}).then(async () => {
@@ -249,7 +288,7 @@ async function runDubbingCommand(command, tab) {
         const status = await chrome.tabs.sendMessage(tab.id, {type:'YLD_PANEL_STATUS'});
         if (!status?.ok || status.payload?.version !== chrome.runtime.getManifest().version) throw new Error('Stale panel');
         await chrome.tabs.sendMessage(tab.id, {type:'YLD_PANEL_TOGGLE'});
-      } catch { await openPanelFromAction(tab); }
+      } catch { await revealInPagePanel(tab); }
     });
     panelToggleActions.set(tab.id, task);
     try { await task; } finally { if (panelToggleActions.get(tab.id) === task) panelToggleActions.delete(tab.id); }
@@ -265,6 +304,6 @@ async function runDubbingCommand(command, tab) {
   } catch {
     // A failed command is never replayed: a lost reply may already have started work.
     // Opening/reconnecting only is safe and leaves the next Start to the user.
-    if (command === 'yld-start' && commandGenerations.get(tab.id) === generation) await openPanelFromAction(tab);
+    if (command === 'yld-start' && commandGenerations.get(tab.id) === generation) await revealInPagePanel(tab);
   }
 }

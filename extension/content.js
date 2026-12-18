@@ -6,7 +6,7 @@
 
   const PANEL_ID = "yld-panel";
   const VIDEO_HUD_ID = "yld-video-hud";
-  const BUILD_VERSION = "0.9.11";
+  const BUILD_VERSION = "1.0.0";
   const DEFAULT_BACKEND_URL = "http://127.0.0.1:18789";
   const BACKEND_STORAGE_KEY = "yld-backend-url";
   const PANEL_VISIBLE_STORAGE_KEY = "yld-panel-visible";
@@ -182,12 +182,24 @@
       <div class="yld-body">
         <div class="yld-alert" data-yld-alert hidden></div>
         <p class="yld-mode-summary" data-yld-mode-summary aria-live="polite"></p>
-          <fieldset class="yld-modes"><legend>번역 · 음성 조합</legend>
-            <label><input type="radio" name="yld-mode" value="local"><span><b>1. 모두 로컬</b><small>Gemma 4 번역 → Supertonic 3 음성</small></span></label>
-            <label><input type="radio" name="yld-mode" value="gemma-gpt"><span><b>2. 로컬 번역 · GPT 음성</b><small>Gemma 4 → GPT Realtime 음성</small></span></label>
-            <label><input type="radio" name="yld-mode" value="gpt-local"><span><b>3. GPT 번역 · 로컬 음성</b><small>GPT-6.2 Sol → Supertonic 3 음성</small></span></label>
-            <label><input type="radio" name="yld-mode" value="gpt"><span><b>4. 번역·음성 모두 GPT</b><small>GPT-6.2 Sol → GPT Realtime 음성</small></span></label>
-          </fieldset>
+          <div class="yld-row-inline">
+            <label class="yld-row">
+              <span class="yld-label">번역</span>
+              <select class="yld-panel-select" data-yld-translation>
+                <option value="ollama">Gemma 4 · 로컬</option>
+                <option value="openai">GPT</option>
+                <option value="gemini">Gemini</option>
+              </select>
+            </label>
+            <label class="yld-row">
+              <span class="yld-label">음성</span>
+              <select class="yld-panel-select" data-yld-speech>
+                <option value="supertonic3">Supertonic 3 · 로컬</option>
+                <option value="openai-realtime">GPT 음성</option>
+                <option value="gemini">Gemini 음성</option>
+              </select>
+            </label>
+          </div>
           <p class="yld-mode-note" data-yld-mode-note></p>
 
         <div class="yld-state-banner" data-yld-state-banner data-tone="idle" hidden role="status" aria-live="polite">
@@ -250,7 +262,7 @@
         </div>
 
         <section id="yld-settings" class="yld-advanced-settings" hidden>
-          <p class="yld-mode-note">원문은 유튜브 자막 또는 이 PC의 음성 인식으로 준비해요. 위 선택은 번역과 음성 출력에 적용돼요.</p>
+          <p class="yld-mode-note">원문은 유튜브 자막, 페이지 자막, 또는 이 PC의 음성 인식으로 준비해요. 위 선택은 번역과 음성 출력에 적용돼요.</p>
           <p class="yld-mode-note" data-yld-shortcuts aria-live="polite">단축키 확인 중…</p>
           <div class="yld-row-inline">
             <button class="yld-panel-button" type="button" data-yld-shortcuts-edit>단축키 변경</button>
@@ -289,7 +301,7 @@
         <div class="yld-row" hidden>
           <label class="yld-label" for="yld-tts-provider">음성 엔진</label>
           <select id="yld-tts-provider" class="yld-panel-select" data-yld-tts-provider>
-            <option value="openai-realtime">GPT Realtime · API 음성 · 1배</option><option value="supertonic3">Supertonic 3 · 로컬 음성 · 1.15배</option>
+            <option value="openai-realtime">GPT Realtime · API 음성 · 1배</option><option value="gemini">Gemini · API 음성 · 1배</option><option value="supertonic3">Supertonic 3 · 로컬 음성 · 1.15배</option>
             <option value="windows-sapi">Windows 로컬 음성 (설치된 한국어 음성)</option>
             <option value="supertone">Supertone API</option>
           </select>
@@ -363,7 +375,8 @@
     els.voice = panel.querySelector("[data-yld-voice]");
     els.lang = panel.querySelector("[data-yld-lang]");
     els.model = panel.querySelector("[data-yld-model]");
-    els.ttsProvider = panel.querySelector("[data-yld-tts-provider]");
+    els.translation = panel.querySelector("[data-yld-translation]");
+    els.ttsProvider = panel.querySelector("[data-yld-speech]");
     els.openaiModel = panel.querySelector("[data-yld-openai-model]");
     els.openaiTier = panel.querySelector("[data-yld-openai-tier]");
     try {
@@ -398,22 +411,41 @@
     els.panel.dataset.yldBound = "1";
     const cloudVoices = els.voice.innerHTML;
     const modelOptions = els.model.innerHTML;
-    const modes = { local: ['supertonic3', 'Gemma 4 → Supertonic 3'], 'gemma-gpt': ['openai-realtime', 'Gemma 4 → GPT 음성'], 'gpt-local': ['supertonic3', 'GPT-6.2 Sol → Supertonic 3'], gpt: ['openai-realtime', 'GPT-6.2 Sol → GPT 음성'] };
-    let selectedMode = 'local';
-    try { const saved = localStorage.getItem('yld-dubbing-mode'); if (Object.hasOwn(modes, saved)) selectedMode = saved; } catch {}
-    if (Object.hasOwn(modes, state.recoveryResume?.mode)) selectedMode = state.recoveryResume.mode;
-    els.panel.dataset.mode = selectedMode;
-    els.ttsProvider.disabled = true;
-    const savedVoices = { supertonic3: "auto", "openai-realtime": "auto", supertone: els.voice.value };
+    const legacyModes = { local: ['ollama', 'supertonic3'], 'gemma-gpt': ['ollama', 'openai-realtime'], 'gpt-local': ['openai', 'supertonic3'], gpt: ['openai', 'openai-realtime'], 'gemini-local': ['gemini', 'supertonic3'], gemini: ['gemini', 'gemini'] };
+    const pairModes = { 'ollama|supertonic3': 'local', 'ollama|openai-realtime': 'gemma-gpt', 'ollama|gemini': 'gemma-gemini', 'openai|supertonic3': 'gpt-local', 'openai|openai-realtime': 'gpt', 'openai|gemini': 'gpt-gemini', 'gemini|supertonic3': 'gemini-local', 'gemini|openai-realtime': 'gemini-gpt', 'gemini|gemini': 'gemini' };
+    const translationNames = { ollama: 'Gemma 4', openai: 'GPT', gemini: 'Gemini' };
+    const speechNames = { supertonic3: 'Supertonic 3', 'openai-realtime': 'GPT 음성', gemini: 'Gemini 음성' };
+    let translation = 'ollama';
+    let speech = 'supertonic3';
+    try {
+      const savedTranslation = localStorage.getItem('yld-translation');
+      const savedSpeech = localStorage.getItem('yld-speech');
+      const legacy = legacyModes[localStorage.getItem('yld-dubbing-mode')];
+      if (['ollama', 'openai', 'gemini'].includes(savedTranslation)) translation = savedTranslation;
+      else if (legacy) translation = legacy[0];
+      if (['supertonic3', 'openai-realtime', 'gemini'].includes(savedSpeech)) speech = savedSpeech;
+      else if (legacy) speech = legacy[1];
+    } catch {}
+    const recovered = state.recoveryResume;
+    if (['ollama', 'openai', 'gemini'].includes(recovered?.translation)) translation = recovered.translation;
+    if (['supertonic3', 'openai-realtime', 'gemini'].includes(recovered?.speech)) speech = recovered.speech;
+    else if (legacyModes[recovered?.mode] && !recovered?.translation) {
+      translation = legacyModes[recovered.mode][0];
+      speech = legacyModes[recovered.mode][1];
+    }
+    els.translation.value = translation;
+    els.ttsProvider.value = speech;
+    const savedVoices = { supertonic3: "auto", "openai-realtime": "auto", gemini: "Kore", supertone: els.voice.value };
     let previousSpeechProvider = "supertone";
     const updateSpeechControls = () => {
       const provider = els.ttsProvider.value;
-      const mode = els.panel.dataset.mode || 'local';
       savedVoices[previousSpeechProvider] = els.voice.value;
       els.voice.innerHTML = provider === "supertonic3"
         ? '<option value="auto">자동 · 원본 음색에 맞춤</option>' + ["M1","M2","M3","M4","M5","F1","F2","F3","F4","F5"].map(voice => `<option value="${voice}">${voice} · ${voice[0] === "M" ? "남성" : "여성"}</option>`).join("")
         : provider === 'openai-realtime'
           ? '<option value="auto">자동 · 원본 음색에 맞춤</option>' + ['marin','cedar','coral','alloy'].map(voice => `<option value="${voice}">${voice}</option>`).join('')
+          : provider === 'gemini'
+            ? ['Kore','Charon','Puck','Aoede','Fenrir','Leda'].map(voice => `<option value="${voice}">${voice}</option>`).join('')
           : cloudVoices;
       els.voice.value = savedVoices[provider] || savedVoices.supertone;
       previousSpeechProvider = provider;
@@ -422,33 +454,36 @@
       const supertoneBox = els.panel.querySelector('[data-yld-supertone-fields]');
       if (supertoneBox) supertoneBox.hidden = provider !== "supertone";
       const gptBox = els.panel.querySelector('[data-yld-gpt-fields]');
-      if (gptBox) gptBox.hidden = !['gpt-local', 'gpt'].includes(mode);
-      els.model.innerHTML = provider === 'openai-realtime' ? '<option>gpt-realtime-2.1-mini</option>' : provider === 'supertonic3' ? '<option>supertonic-3</option>' : modelOptions;
+      if (gptBox) gptBox.hidden = els.translation.value !== 'openai';
+      els.model.innerHTML = provider === 'openai-realtime' ? '<option>gpt-realtime-2.1-mini</option>' : provider === 'gemini' ? '<option>gemini-3.8-flash-tts</option>' : provider === 'supertonic3' ? '<option>supertonic-3</option>' : modelOptions;
       els.speed.disabled = false;
     };
-    els.ttsProvider.addEventListener("change", updateSpeechControls);
     const updateSummaryLabel = () => {
-      const mode = els.panel.dataset.mode || 'local';
       const gptName = (els.openaiModel?.value || 'gpt-6.2-sol').replace(/^gpt-/i, 'GPT-').replace(/-(sol|astra|terra|luna)$/i, (_, n) => ` ${n[0].toUpperCase()}${n.slice(1)}`);
-      els.panel.querySelector('[data-yld-mode-summary]').textContent = mode === 'gpt-local'
-        ? `${gptName} → Supertonic 3`
-        : mode === 'gpt' ? `${gptName} → GPT 음성` : modes[mode][1];
+      const translationLabel = els.translation.value === 'openai' ? gptName : translationNames[els.translation.value] || '번역';
+      els.panel.querySelector('[data-yld-mode-summary]').textContent = `${translationLabel} → ${speechNames[els.ttsProvider.value] || '음성'}`;
     };
-    function applyMode(mode) {
-      if (!Object.hasOwn(modes, mode)) return;
-      if (mode !== els.panel.dataset.mode || state.running || state.currentAudio) stopDub({ resumeVideo: false });
-      els.panel.dataset.mode = mode;
-      els.ttsProvider.value = modes[mode][0];
-      els.panel.querySelector(`[name="yld-mode"][value="${mode}"]`).checked = true;
+    function applyProviders() {
+      const nextMode = pairModes[`${els.translation.value}|${els.ttsProvider.value}`] || 'local';
+      if (nextMode !== els.panel.dataset.mode || state.running || state.currentAudio) stopDub({ resumeVideo: false });
+      els.panel.dataset.mode = nextMode;
       updateSummaryLabel();
-      els.panel.querySelector('[data-yld-mode-note]').textContent = mode === 'local'
-        ? '번역·음성 모두 이 PC에서 처리해요 (Start 시 로컬 Ollama 구동 · 미선택 시 자동 종료).'
-        : mode === 'gemma-gpt'
-          ? '번역은 로컬 Gemma 4, 음성은 OpenAI Realtime으로 처리해요.'
-          : '선택한 단계를 OpenAI로 전송해요 · 로컬 미선택 킬-스위치로 Ollama가 즉시 꺼져요.';
-      try { localStorage.setItem('yld-dubbing-mode', mode); } catch {}
+      const translationLocal = els.translation.value === 'ollama';
+      const speechLocal = els.ttsProvider.value === 'supertonic3';
+      els.panel.querySelector('[data-yld-mode-note]').textContent = translationLocal && speechLocal
+        ? '번역과 음성 모두 이 PC에서 처리해요.'
+        : translationLocal
+          ? '번역은 이 PC의 Gemma 4, 음성은 선택한 API로 처리해요.'
+          : speechLocal
+            ? '번역은 선택한 API, 음성은 이 PC의 Supertonic 3으로 처리해요.'
+            : '번역과 음성을 선택한 API로 처리해요. 키는 설정에서 저장합니다.';
+      try {
+        localStorage.setItem('yld-translation', els.translation.value);
+        localStorage.setItem('yld-speech', els.ttsProvider.value);
+        localStorage.setItem('yld-dubbing-mode', nextMode);
+      } catch {}
       updateSpeechControls();
-      syncBackendMode(mode, false);
+      syncBackendMode(translationLocal ? 'local' : 'gpt', false);
     }
     els.openaiModel?.addEventListener('change', () => {
       try { localStorage.setItem('yld-openai-model', els.openaiModel.value); } catch {}
@@ -473,6 +508,7 @@
       };
       els.header.addEventListener('pointerdown', event => {
         if (event.button !== 0 || event.target.closest('button')) return;
+        state.panelUserPlaced = true;
         const rect = els.panel.getBoundingClientRect();
         drag = { dx: event.clientX - rect.left, dy: event.clientY - rect.top, id: event.pointerId };
         els.header.setPointerCapture?.(event.pointerId);
@@ -485,11 +521,15 @@
       els.header.addEventListener('pointerup', endDrag);
       els.header.addEventListener('pointercancel', endDrag);
       window.addEventListener('resize', () => {
-        if (els.panel.style.left) {
+        if (state.running) parkDubChromeOutsideVideo();
+        else if (els.panel.style.left) {
           const rect = els.panel.getBoundingClientRect();
           clampPanel(rect.left, rect.top);
         }
       });
+      window.addEventListener('scroll', () => {
+        if (state.running) parkDubChromeOutsideVideo();
+      }, true);
     }
     const toggle = els.panel.querySelector('[data-yld-settings-toggle]');
     toggle.addEventListener('click', () => {
@@ -498,7 +538,8 @@
       toggle.setAttribute('aria-expanded', String(!settings.hidden));
       if (!settings.hidden) void refreshShortcuts();
     });
-    els.panel.querySelectorAll('[name="yld-mode"]').forEach(input => input.addEventListener('change', () => applyMode(input.value)));
+    els.translation.addEventListener('change', applyProviders);
+    els.ttsProvider.addEventListener('change', applyProviders);
     els.panel.querySelector('[data-yld-shortcuts-edit]').addEventListener('click', async () => {
       try {
         const response = await sendRuntimeMessage({type:'YLD_SHORTCUTS_OPEN'});
@@ -510,7 +551,7 @@
     window.addEventListener('focus', () => {
       if (!els.panel.querySelector('#yld-settings').hidden && !state.connectionLost) void refreshShortcuts();
     });
-    applyMode(selectedMode);
+    applyProviders();
     els.speed.addEventListener("input", applyDubSpeed);
     els.speed.addEventListener("change", () => { els.speed.value = String(getDubSpeed()); applyDubSpeed(); });
     els.panel.querySelector('[data-yld-api-settings]').addEventListener('click', async () => {
@@ -647,7 +688,7 @@
     refreshPageState();
     if (!state.videoId || !state.video) {
       setStatus("no video");
-      updateMeta("Open a YouTube watch page first.", "not loaded", "none");
+      updateMeta("페이지에서 재생 중인 영상을 찾지 못했습니다.", "not loaded", "none");
       return;
     }
 
@@ -656,6 +697,8 @@
     state.queuedAutoVideoId = state.videoId;
     saveAutoContinueSessionVideo(state.videoId);
     state.running = true;
+    state.panelUserPlaced = false;
+    state.panelUserPlaced = false;
     state.browserAudioSource = false;
     state.bufferedAudioSource = false;
     state.bufferedRetryAt = 0;
@@ -737,7 +780,6 @@
       resumeVideoIfNeeded();
     } catch (error) {
       if (!isActiveSession(sessionId)) return;
-      console.error("[YouTube Live Dub MVP]", error);
       state.lastError = error.message || String(error);
       setStatus("error");
       updateMeta(
@@ -780,17 +822,7 @@
         videoId: "self-test",
         currentTime: getVideoTime(),
         source: "self-test",
-        settings: {
-          mode: els.panel.dataset.mode || "local",
-          voice: els.voice.value,
-          tone: "neutral",
-          targetLang: els.lang.value,
-          ttsModel: els.model.value,
-          ttsProvider: els.ttsProvider.value,
-          pitchShift: Number(els.pitch.value),
-          pitchVariance: Number(els.variance.value),
-          speed: els.ttsProvider.value === "supertonic3" ? 1.15 : 1,
-        },
+        settings: dubbingSettingsFromControls(),
         segments: [
           {
             index: 0,
@@ -1176,7 +1208,6 @@
       if (!isActiveSession(sessionId)) return;
       const recovery = recoverFailedClip(requestedChunks, error);
       if (recovery) {
-        console.warn(`[YouTube Live Dub MVP] Clip prepare failed; ${recovery === "skip" ? "playing original audio" : "retrying"}.`, error);
         setStatus(recovery === "skip" ? "ready" : "buffering");
         updateMeta(
           state.videoId || "unknown",
@@ -1185,7 +1216,6 @@
         );
         return;
       }
-      console.error("[YouTube Live Dub MVP] Rolling buffer failed.", error);
       state.lastError = error.message || String(error);
       setStatus("error");
       updateMeta(
@@ -1530,11 +1560,12 @@
   function recoverConnection() {
     if (state.recoveryReloading) return;
     state.recoveryReloading = true;
-    state.video = document.querySelector("video.html5-main-video") || document.querySelector("video");
+    state.video = typeof findMainVideo === "function" ? findMainVideo() : (document.querySelector("video.html5-main-video") || document.querySelector("video"));
     els.start.disabled = true;
     try {
       sessionStorage.setItem("yld-connection-recovery", JSON.stringify({
         videoId: getVideoId(), time: getVideoTime(), savedAt: Date.now(), mode: els.panel.dataset.mode,
+        translation: els.translation?.value || "ollama", speech: els.ttsProvider?.value || "supertonic3",
         voice: els.voice.value, lang: els.lang.value, volume: Number(els.volume.value), playbackSpeed: Number(els.speed?.value) || 1,
       }));
       savePanelVisible(true);
@@ -1723,8 +1754,22 @@
     }
   }
 
+  async function collectWebVideoSegments(videoId, sessionId) {
+    try { if (state.video?.readyState < 1) state.video.load(); } catch { /* The caption wait still covers a slow metadata load. */ }
+    const textTrackSegments = await collectVideoTextTrackSegments();
+    if (!isActiveSession(sessionId)) return [];
+    if (textTrackSegments.length) return textTrackSegments;
+    if (typeof state.video?.captureStream === "function") {
+      const localSegments = await captureCaptionWindow(videoId);
+      if (!isActiveSession(sessionId)) return [];
+      if (localSegments.length || state.browserAudioSource) return localSegments;
+    }
+    throw new Error("이 페이지 영상에서 자막이나 원음을 읽지 못했습니다. 재생 가능한 영상을 연 뒤 다시 시작하세요.");
+  }
+
   async function collectCaptionSegments(videoId) {
     const sessionId = state.sessionId;
+    if (!isYouTubeWatchPage()) return collectWebVideoSegments(videoId, sessionId);
     // Automatic voices prefer zero-delay MSE buffered audio for word-aligned speaker turns,
     // then fall back to instant timed captions (with backend speaker classification) before
     // ever resorting to 8-second muted live recording.
@@ -2517,7 +2562,7 @@
       throw new Error("쿠키 없는 음성인식은 로컬 백엔드에서만 사용할 수 있습니다.");
     }
     if (!Number.isFinite(video.duration) || video.duration <= 0 || video.closest('.ad-showing')) {
-      throw new Error("광고가 끝난 일반 유튜브 영상에서 다시 시작해 주세요.");
+      throw new Error(isYouTubeWatchPage() ? "광고가 끝난 일반 유튜브 영상에서 다시 시작해 주세요." : "재생 가능한 영상을 연 뒤 다시 시작해 주세요.");
     }
     const start = video.currentTime;
     const duration = Math.min(8, video.duration - start);
@@ -3622,7 +3667,19 @@
     });
   }
 
+  function isYouTubeWatchPage() {
+    try {
+      if (typeof location === "undefined" || !location?.href) return true;
+      const url = new URL(location.href);
+      return url.protocol === "https:" && !url.port && ["youtube.com", "www.youtube.com"].includes(url.hostname) && url.pathname === "/watch";
+    } catch { return false; }
+  }
+
   function installPageProbe() {
+    if (!isYouTubeWatchPage()) {
+      state.pageProbeStatus = "웹 영상";
+      return;
+    }
     injectPageProbe(`yld-install-${Date.now()}`, "install");
   }
 
@@ -3791,7 +3848,7 @@
       state.lastKnownVideoId = nextVideoId;
     }
     state.videoId = nextVideoId;
-    state.video = document.querySelector("video.html5-main-video") || document.querySelector("video");
+    state.video = findMainVideo();
     bindVideoEvents(state.video);
     resumeAfterRecovery();
     maybeRunAutoContinue();
@@ -3882,9 +3939,30 @@
     }
   }
 
+  function findMainVideo(root = document) {
+    const direct = root.querySelector?.("video.html5-main-video, video");
+    if (direct) return direct;
+    const nodes = root.querySelectorAll ? root.querySelectorAll("*") : [];
+    for (const node of nodes) {
+      if (!node.shadowRoot) continue;
+      const found = findMainVideo(node.shadowRoot);
+      if (found) return found;
+    }
+    if (root === document) {
+      for (const frame of document.querySelectorAll("iframe")) {
+        try {
+          if (!frame.contentDocument) continue;
+          const found = findMainVideo(frame.contentDocument);
+          if (found) return found;
+        } catch { /* A cross-origin player stays inside its own frame. */ }
+      }
+    }
+    return null;
+  }
+
   function getVideoId() {
-    const url = new URL(window.location.href);
-    return url.searchParams.get("v") || "";
+    if (typeof yldPageMediaId === "function") return yldPageMediaId(location.href) || "";
+    try { return new URL(window.location.href).searchParams.get("v") || ""; } catch { return ""; }
   }
 
   function getVideoTime() {
@@ -3897,8 +3975,11 @@
   }
 
   function dubbingSettingsFromControls() {
+    const knownModes = ["local", "gemma-gpt", "gpt-local", "gpt", "gemini-local", "gemini"];
+    const mode = els.panel.dataset.mode || "local";
     return {
-      mode: els.panel.dataset.mode || "local",
+      ...(knownModes.includes(mode) ? { mode } : {}),
+      translationProvider: els.translation?.value || "ollama",
       openaiModel: els.openaiModel?.value || "gpt-6.2-sol",
       openaiServiceTier: els.openaiTier?.value || "",
       voice: els.voice.value,
@@ -4157,7 +4238,7 @@
   function primeVocalSuppressorFromGesture() {
     if (!state.sfxPreserve) return;
     const video = state.video || (typeof document !== "undefined" && typeof document.querySelector === "function"
-      ? (document.querySelector("video.html5-main-video") || document.querySelector("video"))
+      ? findMainVideo()
       : null);
     if (!video) return;
     const graph = ensureVocalSuppressorGraph(video);
@@ -4192,25 +4273,17 @@
       graph.ctx.resume?.().catch?.(() => {});
       return false;
     }
-    const nextKey = speechActive ? "suppress-speech" : "full-sfx";
+    const nextKey = "suppress-center";
     if (graph.modeKey !== nextKey) {
       graph.modeKey = nextKey;
       const now = graph.ctx.currentTime || 0;
       smoothAudioParam(graph.bypassGain.gain, 0, now, 0.03);
       smoothAudioParam(graph.processedGain.gain, 1, now, 0.03);
-      if (speechActive) {
-        smoothAudioParam(graph.vocalCutLow.gain, -26, now, 0.045);
-        smoothAudioParam(graph.vocalCutPresence.gain, -28, now, 0.045);
-        smoothAudioParam(graph.vocalCutHigh.gain, -28, now, 0.045);
-        smoothAudioParam(graph.midGain.gain, 0.2, now, 0.045);
-        smoothAudioParam(graph.sideGain.gain, 1, now, 0.045);
-      } else {
-        smoothAudioParam(graph.vocalCutLow.gain, 0, now, 0.075);
-        smoothAudioParam(graph.vocalCutPresence.gain, 0, now, 0.075);
-        smoothAudioParam(graph.vocalCutHigh.gain, 0, now, 0.075);
-        smoothAudioParam(graph.midGain.gain, 1, now, 0.075);
-        smoothAudioParam(graph.sideGain.gain, 1, now, 0.075);
-      }
+      smoothAudioParam(graph.vocalCutLow.gain, -26, now, 0.045);
+      smoothAudioParam(graph.vocalCutPresence.gain, -28, now, 0.045);
+      smoothAudioParam(graph.vocalCutHigh.gain, -28, now, 0.045);
+      smoothAudioParam(graph.midGain.gain, 0, now, 0.045);
+      smoothAudioParam(graph.sideGain.gain, 1, now, 0.045);
     }
     return true;
   }
@@ -4513,7 +4586,7 @@
       return false;
     }
     if (!state.video && typeof document !== "undefined" && typeof document.querySelector === "function") {
-      state.video = document.querySelector("video.html5-main-video") || document.querySelector("video");
+      state.video = findMainVideo();
       bindVideoEvents(state.video);
     }
     if (!state.video) return false;
@@ -4663,12 +4736,12 @@
       return {
         visible: true,
         tone: "tail",
-        title: `🔊 문장 마무리 중 · ${rem.toFixed(1)}초 후 자동 진행`,
+        title: "문장 마무리 중",
         detail: "문장을 끝까지 읽은 뒤 영상이 자동으로 이어집니다",
         progress: total,
-        actionLabel: "❚❚ 일시정지 유지",
-        actionKind: "pause-hold",
-        compact: false,
+        actionLabel: "",
+        actionKind: "",
+        compact: true,
       };
     }
 
@@ -4706,7 +4779,7 @@
           progress: 92,
           actionLabel: "",
           actionKind: "",
-          compact: false,
+          compact: true,
         };
       }
       return { visible: false, tone: "idle", title: "", detail: "", progress: null, actionLabel: "", actionKind: "", compact: false };
@@ -4746,7 +4819,7 @@
       progress: null,
       actionLabel: "❚❚ 일시정지",
       actionKind: "pause",
-      compact: !justResumed,
+      compact: true,
     };
   }
 
@@ -4778,8 +4851,8 @@
       btn?.addEventListener("pointerdown", (event) => event.stopPropagation());
       btn?.addEventListener("dblclick", (event) => event.stopPropagation());
     }
-    if (hud.parentElement !== host) {
-      host.appendChild(hud);
+    if (hud.parentElement !== document.documentElement) {
+      document.documentElement.appendChild(hud);
     }
     els.videoHud = hud;
     els.hudTitle = hud.querySelector("[data-yld-hud-title]");
@@ -4836,9 +4909,86 @@
     Promise.resolve(chrome.runtime.sendMessage({ type: "YLD_ACTION_STATE", payload: actionState })).catch(() => {});
   }
 
+  function videoViewportRect() {
+    const video = state.video;
+    if (!video || typeof video.getBoundingClientRect !== "function") return null;
+    const rect = video.getBoundingClientRect();
+    if (rect.width < 40 || rect.height < 40) return null;
+    return rect;
+  }
+
+  function placeOutsideVideo(el, onlyIfOverlapping) {
+    const video = videoViewportRect();
+    if (!el || !video || el.hidden) return;
+    const margin = 12;
+    const width = el.offsetWidth || 320;
+    const height = el.offsetHeight || 72;
+    const own = el.getBoundingClientRect();
+    const overlaps = own.width > 0 && own.left < video.right && own.right > video.left && own.top < video.bottom && own.bottom > video.top;
+    if (onlyIfOverlapping && !overlaps) return;
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const candidates = [
+      { left: video.right + margin, top: Math.max(8, video.top) },
+      { left: video.left - margin - width, top: Math.max(8, video.top) },
+      { left: Math.max(8, video.left), top: video.bottom + margin },
+      { left: Math.max(8, video.left), top: video.top - margin - height },
+    ];
+    const fits = (box) => box.left >= 8 && box.top >= 8 && box.left + width <= vw - 8 && box.top + height <= vh - 8;
+    let chosen = candidates.find(fits);
+    if (!chosen) {
+      const rightSpace = vw - video.right;
+      const leftSpace = video.left;
+      chosen = rightSpace >= leftSpace
+        ? { left: Math.max(8, vw - width - 8), top: Math.max(8, Math.min(video.bottom + margin, vh - height - 8)) }
+        : { left: 8, top: Math.max(8, Math.min(video.bottom + margin, vh - height - 8)) };
+    }
+    const left = `${Math.round(chosen.left)}px`;
+    const top = `${Math.round(chosen.top)}px`;
+    if (el.style.left === left && el.style.top === top) return;
+    el.style.right = "auto";
+    el.style.bottom = "auto";
+    el.style.left = left;
+    el.style.top = top;
+  }
+
+  function placeHudBottomLeft(el) {
+    const video = videoViewportRect();
+    if (!el || el.hidden) return;
+    const margin = 8;
+    const width = el.offsetWidth || 148;
+    const height = el.offsetHeight || 28;
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    let left = 8;
+    let top = Math.max(8, vh - height - 8);
+    if (video) {
+      left = Math.max(8, Math.min(video.left, vw - width - 8));
+      top = video.bottom + margin;
+      if (top + height > vh - 8) top = Math.max(8, vh - height - 8);
+    }
+    const leftText = `${Math.round(left)}px`;
+    const topText = `${Math.round(top)}px`;
+    if (el.style.left === leftText && el.style.top === topText) return;
+    el.style.right = "auto";
+    el.style.bottom = "auto";
+    el.style.left = leftText;
+    el.style.top = topText;
+  }
+
+  function parkDubChromeOutsideVideo() {
+    if (!state.running) return;
+    if (els.panel && !els.panel.hidden && !state.panelUserPlaced) placeOutsideVideo(els.panel, true);
+    const hud = els.videoHud || (typeof document !== "undefined" && typeof document.getElementById === "function" ? document.getElementById(VIDEO_HUD_ID) : null);
+    if (!hud || hud.hidden) return;
+    if (hud.classList?.contains?.("yld-hud-compact")) placeHudBottomLeft(hud);
+    else placeOutsideVideo(hud, false);
+  }
+
   function renderPlaybackStateUi() {
     const ui = computePlaybackUiState();
     syncActionIconState(ui);
+    if (state.running) parkDubChromeOutsideVideo();
     const uiKey = JSON.stringify(ui);
     if (uiKey === state.lastRenderedUiKey && (!ui.visible || els.videoHud?.isConnected)) {
       return;
@@ -4890,6 +5040,7 @@
         if (els.hudProgressFill.style.width !== w) els.hudProgressFill.style.width = w;
       }
     }
+    parkDubChromeOutsideVideo();
   }
 
   function renderPlaybackDiagnostics(options = {}) {

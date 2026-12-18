@@ -98,13 +98,17 @@ button:disabled {
 }
 
 #save,
-#test {
+#test,
+#gemini-save,
+#gemini-test {
   background: #1d64c8;
   border-color: #397be0;
 }
 
 #save:hover:not(:disabled),
-#test:hover:not(:disabled) {
+#test:hover:not(:disabled),
+#gemini-save:hover:not(:disabled),
+#gemini-test:hover:not(:disabled) {
   background: #2875e2;
 }
 

@@ -1,6 +1,7 @@
 import { classifySpeaker, selectSpeakerVoice, speakerStatus, warmSpeaker, closeSpeaker, analyzeCapturedSpeakers } from './speaker-voices.js';
-import { resolveDubbingMode, DUBBING_MODES } from './dubbing-modes.js';
+import { resolveDubbingMode, resolveDubbingProviders, DUBBING_MODES } from './dubbing-modes.js';
 import { translateOpenAI, synthesizeOpenAISpeech, OPENAI_TEXT_MODEL, OPENAI_TEXT_MODELS, OPENAI_SERVICE_TIERS, OPENAI_VOICE_MODEL, OPENAI_HQ_VOICE_MODEL, OPENAI_HQ_VOICE_PROBABILITY, OPENAI_VOICES, resolveOpenAiTextModel, resolveOpenAiServiceTier, shouldPromoteHqRealtimeVoice } from './openai-audio.js';
+import { translateGemini, synthesizeGeminiSpeech, GEMINI_TEXT_MODEL, GEMINI_TTS_MODEL, resolveGeminiVoice } from './gemini-audio.js';
 import { synthesizeWindowsSpeech, wavDuration } from './windows-speech.js';
 import { synthesizeSupertonicSpeech, warmSupertonic, supertonicStatus, closeSupertonic } from './supertonic-speech.js';
 import { createDiskTextCache } from './disk-text-cache.js';
@@ -91,6 +92,9 @@ await mkdir(AUDIT_DIR, { recursive: true });
 const apiSettingsHandler = createApiSettingsHandler({ filename: PANEL_API_FILE, testConnection: () => testOpenAiConnection({
   translate: translateOpenAI, synthesize: synthesizeOpenAISpeech,
   audioDir: AUDIO_DIR, audioBaseUrl: `http://${HOST}:${PORT}/audio`,
+}), testGemini: () => testOpenAiConnection({
+  translate: translateGemini, synthesize: synthesizeGeminiSpeech,
+  audioDir: AUDIO_DIR, audioBaseUrl: `http://${HOST}:${PORT}/audio`,
 }) });
 const captureHandler = createCaptureHandler({ cacheDir: CACHE_DIR, transcribe: transcribeFast, analyzeSpeakers: analyzeCapturedSpeakers });
 const mediaRoute = createMediaRouter({ root: ROOT_DIR, transcribe: transcribeFast, prepare: prepareDub });
@@ -131,7 +135,7 @@ const server = createServer(async (req, res) => {
         // Installer ownership marker, not an authentication credential.
         installationId: process.env.YLD_INSTALLATION_ID || null,
         platform: process.platform,
-        ttsProviders: process.platform === 'win32' ? ['supertonic3', 'windows-sapi', 'supertone', 'openai-realtime'] : ['supertonic3', 'supertone', 'openai-realtime'],
+        ttsProviders: process.platform === 'win32' ? ['supertonic3', 'windows-sapi', 'supertone', 'openai-realtime', 'gemini'] : ['supertonic3', 'supertone', 'openai-realtime', 'gemini'],
         dubbingModes: DUBBING_MODES,
         supertonic: supertonicStatus(),
         speaker: speakerStatus(),
@@ -369,19 +373,19 @@ for (const signal of ['SIGTERM', 'SIGINT']) process.once(signal, () => {
 function providerInfo() {
   const translationProvider = normalizeProvider(
     process.env.TRANSLATION_PROVIDER || 'ollama',
-    ['ollama', 'zai', 'openai', 'mock'],
+    ['ollama', 'zai', 'openai', 'gemini', 'mock'],
     'ollama'
   );
   const ttsProvider = normalizeProvider(
     process.env.TTS_PROVIDER || 'supertonic3',
-    ['supertonic3', 'supertone', 'windows-sapi', 'openai-realtime', 'mock-wav'],
+    ['supertonic3', 'supertone', 'windows-sapi', 'openai-realtime', 'gemini', 'mock-wav'],
     'supertonic3'
   );
 
   return {
     script: translationProvider,
     translation: translationProvider,
-    translationModel: translationProvider === 'ollama' ? LOCAL_TRANSLATOR.status().model : translationProvider === 'zai' ? process.env.ZAI_MODEL || 'glm-4.7' : process.env.OPENAI_MODEL || OPENAI_TEXT_MODEL,
+    translationModel: translationProvider === 'ollama' ? LOCAL_TRANSLATOR.status().model : translationProvider === 'zai' ? process.env.ZAI_MODEL || 'glm-4.7' : translationProvider === 'gemini' ? process.env.GEMINI_TEXT_MODEL || GEMINI_TEXT_MODEL : process.env.OPENAI_MODEL || OPENAI_TEXT_MODEL,
     translationLocation: translationProvider === 'ollama' ? 'local' : translationProvider === 'mock' ? 'test' : 'external',
     tts: ttsProvider,
     openaiModel: process.env.OPENAI_MODEL || OPENAI_TEXT_MODEL,
@@ -391,6 +395,9 @@ function providerInfo() {
     zaiConfigured: Boolean(process.env.ZAI_API_KEY),
     supertoneModel: process.env.SUPERTONE_MODEL || 'sona_speech_2_flash',
     openaiConfigured: Boolean(process.env.OPENAI_API_KEY),
+    geminiConfigured: Boolean(process.env.GEMINI_API_KEY),
+    geminiTextModel: process.env.GEMINI_TEXT_MODEL || GEMINI_TEXT_MODEL,
+    geminiVoiceModel: process.env.GEMINI_TTS_MODEL || GEMINI_TTS_MODEL,
     openaiVoiceModel: process.env.OPENAI_VOICE_MODEL || OPENAI_VOICE_MODEL,
     openaiHqVoiceModel: process.env.OPENAI_HQ_VOICE_MODEL || OPENAI_HQ_VOICE_MODEL,
     openaiHqVoiceProbability: clamp(Number(process.env.OPENAI_HQ_VOICE_PROBABILITY ?? OPENAI_HQ_VOICE_PROBABILITY), 0, 1),
@@ -433,8 +440,11 @@ async function prepareDub(body, mediaTranscript, onPrepared, options = {}) {
   if ((settings.translationProvider === 'openai' || settings.ttsProvider === 'openai-realtime') && !process.env.OPENAI_API_KEY) {
     throw httpError(503, 'OpenAI API 키가 없습니다. 패널 설정 → API 키 설정에서 등록해 주세요.');
   }
+  if ((settings.translationProvider === 'gemini' || settings.ttsProvider === 'gemini') && !process.env.GEMINI_API_KEY) {
+    throw httpError(503, 'Gemini API 키가 없습니다. 패널 설정 → API 키 설정에서 등록해 주세요.');
+  }
 
-  const transcript = Array.isArray(mediaTranscript) ? {segments:mediaTranscript} : ['ollama', 'openai'].includes(activeTranslationProvider(settings)) ? await readCachedSttCaptions(videoId).catch(() => ({segments:[]})) : {segments:[]};
+  const transcript = Array.isArray(mediaTranscript) ? {segments:mediaTranscript} : ['ollama', 'openai', 'gemini'].includes(activeTranslationProvider(settings)) ? await readCachedSttCaptions(videoId).catch(() => ({segments:[]})) : {segments:[]};
   const limitedSegments = segments.slice(0, 80).map(segment => ({...segment,
     contextBefore: transcript.segments.filter(s=>s.end<=segment.start).slice(-2).map(s=>s.text).join(' ').slice(-240),
     contextAfter: transcript.segments.filter(s=>s.start>=segment.end).slice(0,2).map(s=>s.text).join(' ').slice(0,240),
@@ -495,7 +505,7 @@ async function prepareDub(body, mediaTranscript, onPrepared, options = {}) {
       throw error;
     });
   const speechStarted = performance.now();
-  const defaultTtsConcurrency = settings.ttsProvider === 'openai-realtime' ? 4 : 3;
+  const defaultTtsConcurrency = settings.ttsProvider === 'openai-realtime' ? 4 : settings.ttsProvider === 'gemini' ? 1 : 3;
   const ttsConcurrency = clamp(Number(process.env.LOCAL_TTS_CONCURRENCY || defaultTtsConcurrency), 1, 6);
 
   const [preparedItems] = await Promise.all([
@@ -514,9 +524,11 @@ async function prepareDub(body, mediaTranscript, onPrepared, options = {}) {
     const spokenText = normalizeDubbingTranslation(cleanText(translation), segment.text, settings.targetLang);
     const sourceDuration = Math.max(0.55, Math.min(12, segment.end - segment.start));
     const clipFor = ttsSettings => {
-      const synthesisText = ttsSettings.ttsProvider === 'supertonic3' ? speechText(spokenText, settings.targetLang) : spokenText;
+      const synthesisText = ttsSettings.ttsProvider === 'supertonic3' || (ttsSettings.ttsProvider === 'gemini' && settings.targetLang === 'ko')
+        ? speechText(spokenText, settings.targetLang)
+        : spokenText;
       const id = hashValue({
-        schemaVersion: 2,
+        schemaVersion: 3,
         videoId,
         segment: { index: segment.index, start: segment.start, end: segment.end, text: segment.text },
         settings: cacheableSettings(ttsSettings),
@@ -603,6 +615,15 @@ async function prepareDub(body, mediaTranscript, onPrepared, options = {}) {
             clip = clipFor(localVoiceSettings(speechSettings));
             return await cachedClip(clip) || synthesizeClip(clip);
           }));
+      } else if (!result && speechSettings.ttsProvider === 'gemini') {
+        try {
+          result = await synthesizeClip(clip);
+        } catch (error) {
+          if (error?.aborted || signal?.aborted || error.retryable === false) throw error;
+          clip = clipFor(localVoiceSettings(speechSettings));
+          voiceFallback = error.message;
+          result = await cachedClip(clip) || await synthesizeClip(clip);
+        }
       } else if (!result) {
         result = await synthesizeClip(clip);
       }
@@ -982,26 +1003,27 @@ function normalizeYouTubeUrl(input, videoId) {
 }
 
 function normalizeSettings(settings = {}) {
-  const mode = settings.mode == null ? null : resolveDubbingMode(settings.mode);
-  const ttsProvider = normalizeProvider(mode?.ttsProvider || settings.ttsProvider || process.env.TTS_PROVIDER || 'supertonic3',
-    ['supertonic3', 'supertone', 'windows-sapi', 'openai-realtime', 'mock-wav'], 'supertonic3');
+  const picked = resolveDubbingProviders(settings);
+  const ttsProvider = normalizeProvider(picked.ttsProvider || process.env.TTS_PROVIDER || 'supertonic3',
+    ['supertonic3', 'supertone', 'windows-sapi', 'openai-realtime', 'gemini', 'mock-wav'], 'supertonic3');
   const voice = ttsProvider === 'supertonic3'
     ? (/^[MF][1-5]$/.test(settings.voice) ? settings.voice : 'M1')
     : ttsProvider === 'openai-realtime' ? (OPENAI_VOICES.includes(settings.voice) ? settings.voice : 'marin')
+    : ttsProvider === 'gemini' ? resolveGeminiVoice(settings)
     : String(settings.voice || process.env.SUPERTONE_DEFAULT_VOICE_ID || SUPERTONE_VOICES.lowMale.id);
   return {
     mode: settings.mode,
     autoSpeaker: ['openai-realtime', 'supertonic3'].includes(ttsProvider) && (settings.voice === 'auto' || settings.autoSpeaker === true),
-    translationProvider: mode?.translationProvider || activeTranslationProvider(),
+    translationProvider: picked.translationProvider || activeTranslationProvider(),
     openaiModel: /^[A-Za-z0-9._:-]{1,80}$/.test(String(settings.openaiModel || '').trim()) ? String(settings.openaiModel).trim() : (process.env.OPENAI_MODEL || 'gpt-6.2-sol'),
     openaiServiceTier: ['', 'fast', 'ultrafast'].includes(settings.openaiServiceTier) ? settings.openaiServiceTier : '',
     voice,
     tone: String(settings.tone || process.env.SUPERTONE_STYLE || 'neutral'),
     pitchShift: clamp(Number(settings.pitchShift ?? process.env.SUPERTONE_PITCH_SHIFT ?? 0), -24, 24),
     pitchVariance: clamp(Number(settings.pitchVariance ?? process.env.SUPERTONE_PITCH_VARIANCE ?? 1.5), 0, 2),
-    speed: ttsProvider === 'openai-realtime' ? 1.0 : ttsProvider === 'supertonic3' ? 1.15 : clamp(Number(settings.speed ?? process.env.SUPERTONE_SPEED ?? 1.29), 0.5, 2),
+    speed: ttsProvider === 'openai-realtime' || ttsProvider === 'gemini' ? 1.0 : ttsProvider === 'supertonic3' ? 1.15 : clamp(Number(settings.speed ?? process.env.SUPERTONE_SPEED ?? 1.29), 0.5, 2),
     targetLang: String(settings.targetLang || 'ko'),
-    ttsModel: ttsProvider === 'openai-realtime' ? process.env.OPENAI_VOICE_MODEL || OPENAI_VOICE_MODEL : ttsProvider === 'supertonic3' ? 'supertonic-3' : ttsProvider === 'windows-sapi' ? 'windows-sapi' : String(settings.ttsModel || process.env.SUPERTONE_MODEL || 'sona_speech_2_flash'),
+    ttsModel: ttsProvider === 'openai-realtime' ? process.env.OPENAI_VOICE_MODEL || OPENAI_VOICE_MODEL : ttsProvider === 'gemini' ? process.env.GEMINI_TTS_MODEL || GEMINI_TTS_MODEL : ttsProvider === 'supertonic3' ? 'supertonic-3' : ttsProvider === 'windows-sapi' ? 'windows-sapi' : String(settings.ttsModel || process.env.SUPERTONE_MODEL || 'sona_speech_2_flash'),
     ttsProvider
   };
 }
@@ -1114,6 +1136,12 @@ async function translateSegments(segments, settings, metrics = {}, fallbacks = n
         // Kill-switch guarantee: non-local translation modes never wake or fall back to local Ollama.
         const value = await translateOpenAI(missing, settings, metrics, {
           onSegmentTranslated: (segment, text) => emitSegment('openai', segment, text),
+          signal,
+        });
+        for (const [idx, text] of value.entries()) providerTranslations.set(idx, text);
+      } else if (provider === 'gemini' && process.env.GEMINI_API_KEY) {
+        const value = await translateGemini(missing, settings, metrics, {
+          onSegmentTranslated: (segment, text) => emitSegment('gemini', segment, text),
           signal,
         });
         for (const [idx, text] of value.entries()) providerTranslations.set(idx, text);
@@ -1245,6 +1273,7 @@ async function requestZaiTranslation(promptPayload) {
 async function synthesizeSpeech({ text, duration, settings, outputPath, signal = null }) {
   if (signal?.aborted) throw dubAbortedError();
   if (settings.ttsProvider === 'openai-realtime') return synthesizeOpenAISpeech({ text, settings, outputPath, signal });
+  if (settings.ttsProvider === 'gemini') return synthesizeGeminiSpeech({ text, settings, outputPath, signal });
   if (settings.ttsProvider === 'supertonic3') return synthesizeSupertonicSpeech({ text, settings, outputPath });
   if (settings.ttsProvider === 'windows-sapi') return synthesizeWindowsSpeech({ text, settings, outputPath });
   if (settings.ttsProvider === 'supertone' && !process.env.SUPERTONE_API_KEY) {
@@ -1350,9 +1379,9 @@ function translationCacheKey(segment, settings, provider) {
   return hashValue({
     schemaVersion: 2,
     provider,
-    model: provider === 'ollama' ? LOCAL_TRANSLATOR.status().model : provider === 'zai' ? process.env.ZAI_MODEL || 'glm-4.7' : settings?.openaiModel || process.env.OPENAI_MODEL || OPENAI_TEXT_MODEL,
+    model: provider === 'ollama' ? LOCAL_TRANSLATOR.status().model : provider === 'zai' ? process.env.ZAI_MODEL || 'glm-4.7' : provider === 'gemini' ? process.env.GEMINI_TEXT_MODEL || GEMINI_TEXT_MODEL : settings?.openaiModel || process.env.OPENAI_MODEL || OPENAI_TEXT_MODEL,
     localRevision: provider === 'ollama' ? LOCAL_TRANSLATION_REVISION : undefined,
-    context: provider === 'ollama' ? translationContext(segment) : provider === 'openai' ? segment.contextBefore || '' : undefined,
+    context: provider === 'ollama' ? translationContext(segment) : provider === 'openai' || provider === 'gemini' ? segment.contextBefore || '' : undefined,
     targetLang: settings.targetLang,
     start: roundTime(segment.start),
     end: roundTime(segment.end),
@@ -1503,11 +1532,11 @@ async function fileExists(filePath) {
 }
 
 function activeTranslationProvider(settings) {
-  return normalizeProvider(settings?.translationProvider || process.env.TRANSLATION_PROVIDER || 'ollama', ['ollama', 'zai', 'openai', 'mock'], 'ollama');
+  return normalizeProvider(settings?.translationProvider || process.env.TRANSLATION_PROVIDER || 'ollama', ['ollama', 'zai', 'openai', 'gemini', 'mock'], 'ollama');
 }
 
 function activeTtsProvider(settings) {
-  return normalizeProvider(settings?.ttsProvider || process.env.TTS_PROVIDER || 'supertonic3', ['supertonic3', 'supertone', 'windows-sapi', 'openai-realtime', 'mock-wav'], 'supertonic3');
+  return normalizeProvider(settings?.ttsProvider || process.env.TTS_PROVIDER || 'supertonic3', ['supertonic3', 'supertone', 'windows-sapi', 'openai-realtime', 'gemini', 'mock-wav'], 'supertonic3');
 }
 
 function buildWarnings() {
@@ -1517,6 +1546,9 @@ function buildWarnings() {
   }
   if (activeTranslationProvider() === 'openai' && !process.env.OPENAI_API_KEY) {
     warnings.push('OPENAI_API_KEY is not configured; translation requests will fail.');
+  }
+  if ((activeTranslationProvider() === 'gemini' || activeTtsProvider() === 'gemini') && !process.env.GEMINI_API_KEY) {
+    warnings.push('GEMINI_API_KEY is not configured; Gemini requests will fail.');
   }
   if (activeTtsProvider() === 'supertone' && !process.env.SUPERTONE_API_KEY) {
     warnings.push('SUPERTONE_API_KEY is not configured; Supertone requests will fail.');

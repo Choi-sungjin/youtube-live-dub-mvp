@@ -2,8 +2,8 @@
   "manifest_version": 3,
   "minimum_chrome_version": "106",
   "name": "YouTube Live Dub MVP",
-  "description": "Korean video dubbing with four combinations of local Gemma translation, Supertonic voice, and optional GPT-6.2 Sol translation/voice.",
-  "version": "0.9.11",
+  "description": "Korean video dubbing for YouTube and web videos, with local Gemma, Supertonic, GPT, and optional Gemini translation/voice.",
+  "version": "1.0.0",
   "permissions": [
     "activeTab",
     "scripting",
@@ -13,6 +13,7 @@
     "https://www.youtube.com/*",
     "https://youtube.com/*",
     "https://*.vercel.app/*",
+    "https://learn.chatgpt.com/*",
     "http://127.0.0.1/*",
     "http://localhost/*"
   ],
@@ -43,9 +44,11 @@
     {
       "matches": [
         "https://www.youtube.com/watch*",
-        "https://youtube.com/watch*"
+        "https://youtube.com/watch*",
+        "https://learn.chatgpt.com/*"
       ],
       "js": [
+        "page-media-id.js",
         "content.js"
       ],
       "css": [

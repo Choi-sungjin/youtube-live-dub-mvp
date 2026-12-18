@@ -15,12 +15,39 @@ document.addEventListener("DOMContentLoaded", () => {
   els.close.addEventListener("click", () => runCommand("YLD_PANEL_HIDE"));
   els.toggle.addEventListener("click", () => runCommand("YLD_PANEL_TOGGLE"));
   document.querySelector('[data-player]').onclick = () => openLocalPlayer();
+  els.dubPage = document.querySelector('[data-dub-page]');
+  els.dubPage.addEventListener('click', () => openPagePanel());
+  if (chrome.action?.setPopup) {
+    chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
+      if (tabs?.[0]?.id) chrome.action.setPopup({ tabId: tabs[0].id, popup: '' });
+    });
+  }
   document.querySelector('[data-find-video]').onclick = findPageVideos;
   const diagBtn = document.querySelector('[data-diagnostics]');
   if (diagBtn) diagBtn.onclick = () => chrome.tabs.create({ url: 'http://127.0.0.1:18789/diagnostics' });
 
   refreshStatus();
 });
+
+async function openPagePanel() {
+  setBusy("working");
+  try {
+    const tab = await getActiveTab();
+    if (!isDubbableWebTab(tab)) {
+      setUnavailable("https 페이지에서 영상을 더빙할 수 있습니다.");
+      if (els.dubPage) els.dubPage.disabled = true;
+      return;
+    }
+    await injectContent(tab.id);
+    await delay(250);
+    const response = await sendPanelMessage(tab.id, "YLD_PANEL_SHOW", false);
+    renderStatus(response.payload);
+    if (els.dubPage) els.dubPage.disabled = false;
+  } catch (error) {
+    setError(error.message || String(error));
+    if (els.dubPage) els.dubPage.disabled = false;
+  }
+}
 
 async function openLocalPlayer(url = '') {
   const target = `http://127.0.0.1:18789/player${url ? '#url=' + encodeURIComponent(url) : ''}`;
@@ -68,7 +95,15 @@ async function refreshStatus() {
   try {
     const tab = await getActiveTab();
     if (!isYouTubeWatchTab(tab)) {
-      setUnavailable("유튜브 영상 시청 페이지(watch)를 열면 더빙 패널을 제어할 수 있습니다. 일반 웹영상은 아래 플레이어를 이용하세요.");
+      setButtonsEnabled(false);
+      if (isDubbableWebTab(tab)) {
+        if (els.dubPage) els.dubPage.disabled = false;
+        els.status.classList.remove("error");
+        els.status.textContent = "웹 영상";
+        els.details.textContent = "이 페이지의 영상을 더빙할 수 있습니다. 아이콘은 팝업만 열고 새 탭은 열지 않습니다.";
+        return;
+      }
+      setUnavailable("유튜브 시청 페이지나 https 영상 페이지에서 더빙할 수 있습니다.");
       return;
     }
 
@@ -84,7 +119,11 @@ async function runCommand(type) {
   try {
     const tab = await getActiveTab();
     if (!isYouTubeWatchTab(tab)) {
-      setUnavailable("유튜브 영상 시청 페이지(watch)를 열면 더빙 패널을 제어할 수 있습니다. 일반 웹영상은 아래 플레이어를 이용하세요.");
+      setButtonsEnabled(false);
+      if (els.dubPage && isDubbableWebTab(tab)) els.dubPage.disabled = false;
+      setUnavailable(isDubbableWebTab(tab)
+        ? "이 페이지는 ‘이 페이지에서 더빙’으로 패널을 엽니다."
+        : "유튜브 시청 페이지나 https 영상 페이지에서 더빙할 수 있습니다.");
       return;
     }
 
@@ -119,7 +158,7 @@ async function sendPanelMessage(tabId, type, allowInject) {
 
 async function injectContent(tabId) {
   await scriptingInsertCSS(tabId, "content.css").catch(() => {});
-  await scriptingExecuteScript(tabId, "content.js");
+  await scriptingExecuteScript(tabId, ["page-media-id.js", "content.js"]);
 }
 
 function renderStatus(payload = {}) {
@@ -178,6 +217,18 @@ function isYouTubeWatchTab(tab) {
   return YOUTUBE_WATCH_RE.test(String(tab?.url || ""));
 }
 
+function isDubbableWebTab(tab) {
+  try {
+    const url = new URL(String(tab?.url || ""));
+    if (url.username) return false;
+    if (url.protocol === "https:" && !url.port) return true;
+    if (url.protocol === "http:" && ["127.0.0.1", "localhost"].includes(url.hostname)) return true;
+    return false;
+  } catch {
+    return false;
+  }
+}
+
 function tabsQuery(queryInfo) {
   return new Promise((resolve, reject) => {
     chrome.tabs.query(queryInfo, (tabs) => {
@@ -217,9 +268,9 @@ function scriptingInsertCSS(tabId, file) {
   });
 }
 
-function scriptingExecuteScript(tabId, file) {
+function scriptingExecuteScript(tabId, files) {
   return new Promise((resolve, reject) => {
-    chrome.scripting.executeScript({ target: { tabId }, files: [file] }, () => {
+    chrome.scripting.executeScript({ target: { tabId }, files: Array.isArray(files) ? files : [files] }, () => {
       const error = chrome.runtime.lastError;
       if (error) {
         reject(new Error(error.message));

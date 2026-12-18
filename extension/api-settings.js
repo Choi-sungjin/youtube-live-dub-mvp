@@ -4,14 +4,16 @@ const status = document.querySelector('#key-status');
 const result = document.querySelector('#result');
 const audio = document.querySelector('#audio');
 let busy = false;
-async function request(action, key) {
-  const response = await chrome.runtime.sendMessage({ type: 'YLD_API_SETTINGS', payload: { backendUrl, action, ...(key === undefined ? {} : { key }) } });
+async function request(action, key, provider = 'openai') {
+  const response = await chrome.runtime.sendMessage({ type: 'YLD_API_SETTINGS', payload: { backendUrl, action, provider, ...(key === undefined ? {} : { key }) } });
   if (!response?.ok) throw new Error(response?.error || '로컬 서버에 연결하지 못했습니다.');
   return response.payload;
 }
 function showStatus(data) {
   const models = data.textModel ? ` (${data.textModel} · ${data.voiceModel || 'gpt-realtime-2.1-mini'})` : '';
-  status.textContent = data.configured ? `OpenAI 키 등록됨${models} · 연결 테스트 가능` : 'OpenAI 키 미등록';
+  const openai = data.configured ? `OpenAI 키 등록됨${models}` : 'OpenAI 키 미등록';
+  const gemini = data.geminiConfigured ? 'Gemini 키 등록됨' : 'Gemini 키 미등록';
+  status.textContent = `${openai} · ${gemini}`;
 }
 async function perform(work) {
   if (busy) return;
@@ -30,6 +32,32 @@ document.querySelector('#key-form').addEventListener('submit', event => {
 document.querySelector('#delete').addEventListener('click', () => {
   input.value = '';
   void perform(async () => { audio.pause(); audio.removeAttribute('src'); audio.hidden = true; showStatus(await request('delete')); result.textContent = '키를 삭제했습니다.'; });
+});
+const geminiInput = document.querySelector('#gemini-key');
+document.querySelector('#gemini-form').addEventListener('submit', event => {
+  event.preventDefault();
+  const key = geminiInput.value.trim(); geminiInput.value = '';
+  void perform(async () => { audio.pause(); audio.hidden = true; showStatus(await request('save', key, 'gemini')); result.textContent = 'Gemini 키를 저장했습니다. 서버 재시작 없이 적용됐습니다.'; });
+});
+document.querySelector('#gemini-delete').addEventListener('click', () => {
+  geminiInput.value = '';
+  void perform(async () => { audio.pause(); audio.removeAttribute('src'); audio.hidden = true; showStatus(await request('delete', undefined, 'gemini')); result.textContent = 'Gemini 키를 삭제했습니다.'; });
+});
+document.querySelector('#gemini-test').addEventListener('click', () => {
+  void perform(async () => {
+    const typedKey = geminiInput.value.trim();
+    if (typedKey) {
+      geminiInput.value = '';
+      showStatus(await request('save', typedKey, 'gemini'));
+    }
+    audio.pause(); audio.hidden = true;
+    result.textContent = 'Gemini 번역·음성을 확인하고 있습니다…';
+    const data = await request('test', undefined, 'gemini');
+    const modelInfo = data.textModel ? ` [${data.textModel} → ${data.voiceModel}]` : '';
+    result.textContent = `Gemini 연결 성공${modelInfo} · ${(data.elapsedMs / 1000).toFixed(1)}초\n${data.translatedText}`;
+    audio.src = data.audioUrl; audio.hidden = false;
+    await audio.play().catch(() => {});
+  });
 });
 document.querySelector('#test').addEventListener('click', () => {
   void perform(async () => {

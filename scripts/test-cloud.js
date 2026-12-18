@@ -10,11 +10,12 @@ const env = {
   // Empty values prevent local .env files from supplying real provider keys.
   ZAI_API_KEY: '',
   OPENAI_API_KEY: '',
+  GEMINI_API_KEY: '',
   SUPERTONE_API_KEY: ''
 };
 const checks = [
   ['Syntax and version consistency', ['scripts/check.js']],
-  ['Regression tests (local fixtures)', ['--test', 'scripts/test-regressions.js', 'scripts/test-caption-context.js', 'scripts/test-media-session.js', 'scripts/test-installer-health.js', 'scripts/test-generic-media.js', 'scripts/test-openai-modes.js', 'scripts/test-page-probe.js', 'scripts/test-popup-version.js', 'scripts/test-speaker-voices.js', 'scripts/test-speaker-segments.js', 'scripts/test-capture-sender.js', 'scripts/test-connection-recovery.js', 'scripts/test-panel-action.js', 'scripts/test-macos-local.js', 'scripts/test-capture-stt.js', 'scripts/test-api-settings.js', 'scripts/test-audio-buffer.js', 'scripts/test-prepare-stream.js', 'scripts/test-clip-recovery.js']],
+  ['Regression tests (local fixtures)', ['--test', 'scripts/test-regressions.js', 'scripts/test-caption-context.js', 'scripts/test-media-session.js', 'scripts/test-installer-health.js', 'scripts/test-generic-media.js', 'scripts/test-openai-modes.js', 'scripts/test-page-probe.js', 'scripts/test-popup-version.js', 'scripts/test-speaker-voices.js', 'scripts/test-speaker-segments.js', 'scripts/test-capture-sender.js', 'scripts/test-connection-recovery.js', 'scripts/test-panel-action.js', 'scripts/test-macos-local.js', 'scripts/test-capture-stt.js', 'scripts/test-api-settings.js', 'scripts/test-audio-buffer.js', 'scripts/test-prepare-stream.js', 'scripts/test-clip-recovery.js', 'scripts/test-page-media.js', 'scripts/test-gemini.js']],
   ['Mock translation/audio contract', ['scripts/test-vercel-core.js']]
 ];
 

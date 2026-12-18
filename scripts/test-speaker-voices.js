@@ -3,13 +3,15 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { runInNewContext } from 'node:vm';
 import { classifySpeaker, selectSpeakerVoice, createAudioSourceLoader } from '../backend/speaker-voices.js';
-import { resolveDubbingMode } from '../backend/dubbing-modes.js';
+import { resolveDubbingMode, resolveDubbingProviders } from '../backend/dubbing-modes.js';
+import { GEMINI_TTS_MODEL, resolveGeminiVoice } from '../backend/gemini-audio.js';
 
 test('all four mode requests enable auto voice; explicit local voices remain manual', async () => {
   const source=await readFile(new URL('../backend/server.js',import.meta.url),'utf8');
   const code=source.slice(source.indexOf('function normalizeSettings('),source.indexOf('function normalizeSegment('));
   const normalize=runInNewContext(code+';normalizeSettings',{
-    resolveDubbingMode,process:{env:{}},activeTranslationProvider:()=> 'ollama',
+    resolveDubbingMode,resolveDubbingProviders,resolveGeminiVoice,GEMINI_TTS_MODEL,
+    process:{env:{}},activeTranslationProvider:()=> 'ollama',
     normalizeProvider:(value,allowed,fallback)=>allowed.includes(value)?value:fallback,
     OPENAI_VOICES:['cedar','marin','coral','alloy'],OPENAI_VOICE_MODEL:'fixture',
     SUPERTONE_VOICES:{lowMale:{id:'fixture'}},clamp:(v,min,max)=>Math.min(max,Math.max(min,v)),

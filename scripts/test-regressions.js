@@ -847,12 +847,13 @@ test('playback state UI distinguishes user pause, seek-while-paused, auto-resume
   assert.equal(f.video.paused, false);
   assert.equal(f.computePlaybackUiState().tone, 'playing');
 
-  // 8) Sentence tail hold shows exact remaining seconds.
+  // 8) Sentence tail hold stays compact without expanding or flickering per tenth-second tick.
   secondAudio.currentTime = 3.1;
   f.state.playbackHold = { reason: 'tail', startedAt: Date.now() };
   ui = f.computePlaybackUiState();
   assert.equal(ui.tone, 'tail');
-  assert.match(ui.title, /0\.9초 후 자동 진행/);
+  assert.equal(ui.compact, true);
+  assert.equal(ui.title, '문장 마무리 중');
   f.stopDub();
 });
 
@@ -1172,7 +1173,7 @@ test('original volume persists across sessions and Mid/Side vocal suppressor mut
   assert.equal(f2.getSavedOriginalVolume(), 62);
   f2.els.volume.value = '62';
 
-  // 2) Active dubbing with Mid/Side Web Audio DSP: speech mutes center vocals (-28 dB + 0.2 gain) while Side SFX stays 1.0
+  // 2) Active dubbing mutes centered speech completely while Side SFX stays 1.0
   f2.state.running = true;
   f2.state.originalVideoVolume = 0.9;
   f2.state.originalMuted = false;
@@ -1189,15 +1190,14 @@ test('original volume persists across sessions and Mid/Side vocal suppressor mut
   assert.equal(graph.vocalCutLow.gain.value, -26);
   assert.equal(graph.vocalCutPresence.gain.value, -28);
   assert.equal(graph.vocalCutHigh.gain.value, -28);
-  assert.equal(graph.midGain.gain.value, 0.2);
+  assert.equal(graph.midGain.gain.value, 0);
   assert.equal(graph.sideGain.gain.value, 1);
   assert.equal(f2.video.volume, 0.62);
 
-  // 3) Non-speech SFX interval ('대사 대기', t = 8s): full uncolored original audio restored (0 dB cut, midGain = 1, sideGain = 1)
+  // 3) Gaps between captions keep the original narration muted; only side-channel effects remain
   f2.video.currentTime = 8;
   f2.applyOriginalVolume();
-  assert.equal(graph.vocalCutPresence.gain.value, 0);
-  assert.equal(graph.midGain.gain.value, 1);
+  assert.equal(graph.midGain.gain.value, 0);
   assert.equal(graph.sideGain.gain.value, 1);
   assert.equal(f2.video.volume, 0.62);
 

@@ -16,7 +16,7 @@ test('panel key save and deletion persist across restart without returning the s
  try {
   const filename=path.join(dir,'.env.panel.local'),env={}; let tests=0;
   const handler=createApiSettingsHandler({filename,env,testConnection:async()=>{tests++;return {ok:true};}});
-  assert.deepEqual(await handler(request({action:'status'})),{configured:false});
+  assert.deepEqual(await handler(request({action:'status'})),{configured:false,geminiConfigured:false});
   const saved=await handler(request({action:'save',key:fixtureKey}));
   assert.equal(saved.configured,true); assert.ok(!JSON.stringify(saved).includes(fixtureKey));
   assert.equal(env.OPENAI_API_KEY,fixtureKey);

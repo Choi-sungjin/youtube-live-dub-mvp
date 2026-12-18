@@ -568,10 +568,8 @@
 }
 
 #yld-video-hud {
-  position: absolute;
-  top: 14px;
-  left: 14px;
-  z-index: 65;
+  position: fixed;
+  z-index: 2147483646;
   width: min(364px, calc(100% - 28px));
   max-width: calc(100% - 28px);
   min-height: 58px;
